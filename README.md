@@ -243,7 +243,9 @@ jenkins -P dev --transport ssh --ssh-user alice \
 二次审计发现及修复记录见 [功能等价审计](docs/parity-audit.md)。
 新增真实 E2E 的场景、执行及报告说明见 [tests/e2e/README.md](tests/e2e/README.md)；
 发布流程和门禁见 [docs/releasing.md](docs/releasing.md)。
-已实测 LTS **2.375.4、2.426.3、2.580.3**，三种传输选择共通过 57 项场景检查。
+Linux 真实服务端完整 E2E 已覆盖 LTS **2.375.4、2.426.3、2.479.3、2.580.3**：
+每版本 110 场景，共 **440 passed / 0 failed / 0 skipped**，包含真实 SSH 和结果物全流程。
+首次干净提交基线为 `2d5963e`；正式 Release 流水线仍会对发行提交重新运行完整验证。
 
 当前不宣称已穷举验证所有 Jenkins/插件命令。远程命令透传完整保留协议能力，
 不等于每种插件、代理、认证插件组合都经过测试。

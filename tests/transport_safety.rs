@@ -237,6 +237,18 @@ async fn serve(
                         ] {
                             let _ = ws.send(Message::Binary(frame.into())).await;
                         }
+                        // Dropping TCP with unread END_STDIN can issue a Windows RST
+                        // and discard the EXIT bytes we just wrote. Drain the peer
+                        // until it closes after receiving EXIT, like a real session.
+                        let _ = ws.close(None).await;
+                        let _ = tokio::time::timeout(Duration::from_secs(3), async {
+                            while let Some(message) = ws.next().await {
+                                if matches!(message, Ok(Message::Close(_)) | Err(_)) {
+                                    break;
+                                }
+                            }
+                        })
+                        .await;
                         return;
                     }
                     Mode::Slow => {

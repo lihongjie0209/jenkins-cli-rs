@@ -62,16 +62,20 @@ SECURITY-3315 修复加入了校验；较新版本还要求正确配置 Jenkins 
 
 ## 已自动化覆盖
 
-本次真实服务端结果（2026-12-09，Linux）：
+完整真实服务端结果（Linux，clean commit `2d5963eded87e5ab84354cb05d2ef98a4f2d7867`）：
 
-| Jenkins LTS | WebSocket | HTTP duplex | auto | 场景检查 |
-| --- | --- | --- | --- | --- |
-| 2.375.4 | 通过 | 通过 | 通过 | 19 |
-| 2.426.3 | 通过 | 通过 | 通过 | 19 |
-| 2.580.3 | 通过 | 通过 | 通过 | 19 |
+| Jenkins LTS | WebSocket | HTTP duplex | auto | 真实 SSH | 场景检查 |
+| --- | --- | --- | --- | --- | --- |
+| 2.375.4 | 通过 | 通过 | 通过 | 通过 | 110 |
+| 2.426.3 | 通过 | 通过 | 通过 | 通过 | 110 |
+| 2.479.3 | 通过 | 通过 | 通过 | 通过 | 110 |
+| 2.580.3 | 通过 | 通过 | 通过 | 通过 | 110 |
 
-合计 57 项矩阵检查；其中正常和错误命令的 stdout、stderr、退出码均与
-对应版本官方 Java CLI 对比。这是代表版本验证，不是对整个版本区间逐版本穷举。
+合计 **440 passed / 0 failed / 0 skipped**。正常和错误命令的 stdout、stderr、
+退出码与对应版本官方 Java CLI 对比；新增 HTTP API 的 Golden 流程验证 Folder/Pipeline
+创建维护、运行、日志/状态、结果物归档及下载内容的 SHA256。
+这是代表版本验证，不是对整个版本区间或所有第三方插件逐版本穷举。
+`docs/lts-results.json` 保留早期 57 场景的历史基线；完整报告由 Actions/Release 作为验证资产保存。
 
 本地 Rust 测试覆盖：
 
@@ -97,8 +101,9 @@ SECURITY-3315 修复加入了校验；较新版本还要求正确配置 Jenkins 
 
 ## 尚未作等价保证的组合
 
-- SSH 使用系统 OpenSSH，而非内置 Java SSH 库；身份文件格式、
-  agent、代理和交互行为遵循本机 OpenSSH。尚未纳入真实 Jenkins SSH 矩阵。
+- SSH 使用系统 OpenSSH，而非内置 Java SSH 库；已在上述四版本的真实 SSH server 插件上
+  验证身份、ACL、主机密钥拒绝、参数及二进制流。身份文件格式、agent、代理和交互仍遵循
+  本机 OpenSSH；Windows 的信号/交互行为未作完整远程 E2E 保证。
 - Bearer 认证是否有效由服务端认证插件决定；发送 Bearer 头不代表所有 Jenkins 都接受。
 - 任意第三方插件的安装、升级、重启等有副作用命令未穷举测试；
   会正常传给服务端，但仍受插件版本和权限约束。
