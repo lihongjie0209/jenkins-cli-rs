@@ -1,0 +1,155 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag to publish, only after all verification succeeds
+        required: true
+        default: v0.1.0
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      commit: ${{ steps.version.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Validate version against Cargo.toml
+        id: version
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: python3 scripts/check_release_readiness.py --check-version
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --all-features --locked -- -D warnings
+      - run: cargo test --locked
+      - run: python3 -m unittest discover -s tests/e2e -p 'test_*.py' -v
+      - run: python3 -m unittest discover -s tests -p test_release_tools.py -v
+      - run: cargo build --locked
+      - name: Differential E2E against official Jenkins clients
+        run: |
+          mkdir -p /tmp/opencode artifacts
+          python3 scripts/lts_matrix.py --pull --output artifacts/e2e-results.json
+      - name: Fail closed on missing, failed, skipped or stale verification
+        env:
+          VERIFIED_COMMIT: ${{ steps.version.outputs.commit }}
+        run: python3 scripts/check_release_readiness.py --report artifacts/e2e-results.json --commit "$VERIFIED_COMMIT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-verification
+          path: artifacts/
+          if-no-files-found: ignore
+
+  build:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            binary: jenkins
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            binary: jenkins.exe
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            binary: jenkins
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            binary: jenkins
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: cargo test --locked
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package binary and license notices
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          BINARY: ${{ matrix.binary }}
+        run: python scripts/package_release.py --binary "target/$TARGET/release/$BINARY" --target "$TARGET" --version "$VERSION" --output dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: [verify, build]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: binary-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-verification
+          path: verification
+      - name: Recheck release gate
+        env:
+          VERIFIED_COMMIT: ${{ needs.verify.outputs.commit }}
+        run: python3 scripts/check_release_readiness.py --report verification/e2e-results.json --commit "$VERIFIED_COMMIT"
+      - run: python3 scripts/package_release.py --checksums-only --output dist
+      - name: Publish only the verified commit; never overwrite an existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+          RELEASE_COMMIT: ${{ needs.verify.outputs.commit }}
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite it."
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" \
+            --target "$RELEASE_COMMIT" \
+            --title "$RELEASE_TAG" \
+            --generate-notes \
+            dist/* verification/e2e-results.json

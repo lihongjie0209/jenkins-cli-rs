@@ -1,0 +1,12 @@
+/target/
+*.tmp
+__pycache__/
+/dist/
+/artifacts/
+/.e2e/
+/tests/e2e/results/
+*.log
+*.pem
+*.key
+*.p12
+*.pfx

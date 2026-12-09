@@ -1,0 +1,86 @@
+[
+  {
+    "image": "jenkins/jenkins:2.375.4-jdk17",
+    "digest": [
+      "jenkins/jenkins@sha256:bee429f9036c4081b15689e74ed4fd44799ec6b09d8bd5555073c35f430e6c60"
+    ],
+    "jenkins_version": "2.375.4",
+    "passed": [
+      "version-and-context-path",
+      "websocket:native-output-and-exit-parity",
+      "websocket:unicode-args-and-xml-stdin",
+      "websocket:parameterized-build-streaming",
+      "websocket:logs-and-job-lifecycle",
+      "websocket:groovy-stdin-and-binary-stdout",
+      "websocket:multi-frame-stdin-and-stdout",
+      "http:native-output-and-exit-parity",
+      "http:unicode-args-and-xml-stdin",
+      "http:parameterized-build-streaming",
+      "http:logs-and-job-lifecycle",
+      "http:groovy-stdin-and-binary-stdout",
+      "http:multi-frame-stdin-and-stdout",
+      "auto:native-output-and-exit-parity",
+      "auto:unicode-args-and-xml-stdin",
+      "auto:parameterized-build-streaming",
+      "auto:logs-and-job-lifecycle",
+      "auto:groovy-stdin-and-binary-stdout",
+      "auto:multi-frame-stdin-and-stdout"
+    ]
+  },
+  {
+    "image": "jenkins/jenkins:2.426.3-lts-jdk17",
+    "digest": [
+      "jenkins/jenkins@sha256:a786794ea0a2429e65d67a88fe497cbd97a0d73d73a39f2fd0eae3b380eb70ff"
+    ],
+    "jenkins_version": "2.426.3",
+    "passed": [
+      "version-and-context-path",
+      "websocket:native-output-and-exit-parity",
+      "websocket:unicode-args-and-xml-stdin",
+      "websocket:parameterized-build-streaming",
+      "websocket:logs-and-job-lifecycle",
+      "websocket:groovy-stdin-and-binary-stdout",
+      "websocket:multi-frame-stdin-and-stdout",
+      "http:native-output-and-exit-parity",
+      "http:unicode-args-and-xml-stdin",
+      "http:parameterized-build-streaming",
+      "http:logs-and-job-lifecycle",
+      "http:groovy-stdin-and-binary-stdout",
+      "http:multi-frame-stdin-and-stdout",
+      "auto:native-output-and-exit-parity",
+      "auto:unicode-args-and-xml-stdin",
+      "auto:parameterized-build-streaming",
+      "auto:logs-and-job-lifecycle",
+      "auto:groovy-stdin-and-binary-stdout",
+      "auto:multi-frame-stdin-and-stdout"
+    ]
+  },
+  {
+    "image": "jenkins/jenkins:lts-jdk21",
+    "digest": [
+      "jenkins/jenkins@sha256:161ec15b027ea80911256552191034bf2aaede1aa39dd06ca1fef60d9b585be5"
+    ],
+    "jenkins_version": "2.580.3",
+    "passed": [
+      "version-and-context-path",
+      "websocket:native-output-and-exit-parity",
+      "websocket:unicode-args-and-xml-stdin",
+      "websocket:parameterized-build-streaming",
+      "websocket:logs-and-job-lifecycle",
+      "websocket:groovy-stdin-and-binary-stdout",
+      "websocket:multi-frame-stdin-and-stdout",
+      "http:native-output-and-exit-parity",
+      "http:unicode-args-and-xml-stdin",
+      "http:parameterized-build-streaming",
+      "http:logs-and-job-lifecycle",
+      "http:groovy-stdin-and-binary-stdout",
+      "http:multi-frame-stdin-and-stdout",
+      "auto:native-output-and-exit-parity",
+      "auto:unicode-args-and-xml-stdin",
+      "auto:parameterized-build-streaming",
+      "auto:logs-and-job-lifecycle",
+      "auto:groovy-stdin-and-binary-stdout",
+      "auto:multi-frame-stdin-and-stdout"
+    ]
+  }
+]
