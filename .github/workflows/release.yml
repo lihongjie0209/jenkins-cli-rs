@@ -34,6 +34,8 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        if: runner.os != 'macOS'
+        continue-on-error: true
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -95,6 +97,8 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
+        if: runner.os != 'macOS'
+        continue-on-error: true
         with:
           key: release-${{ matrix.target }}
       - uses: actions/setup-python@v5
@@ -147,6 +151,13 @@ jobs:
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             echo "Release already exists; refusing to overwrite it."
             exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            git fetch origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+            if [ "$(git rev-parse "${RELEASE_TAG}^{commit}")" != "$RELEASE_COMMIT" ]; then
+              echo "Existing tag points to a different commit; refusing to publish mismatched assets."
+              exit 1
+            fi
           fi
           gh release create "$RELEASE_TAG" \
             --target "$RELEASE_COMMIT" \

@@ -32,6 +32,10 @@
    具体帮助用 `help COMMAND`。核心/插件命令缺失、参数和权限错误，
    保留服务端 stderr 与退出码。不会因某个版本号看起来较新就声称插件能力存在。
 
+客户端错误码也有真实代际差异：2.475 首次捕获 WebSocket 握手异常并返回 15，
+此前发行版返回 -1（Unix 为 255）。这已成为版本策略和跨版本回归的一部分，
+不是把所有版本强行当作最新 Java 客户端。
+
 已确认的握手差异：2.375.3 没有 WebSocket Origin 校验，而 2.426.3 的
 SECURITY-3315 修复加入了校验；较新版本还要求正确配置 Jenkins URL。
 客户端统一发送从目标 HTTP(S) URL 派生、去掉 context path 的 Origin，
@@ -106,6 +110,8 @@ SECURITY-3315 修复加入了校验；较新版本还要求正确配置 Jenkins 
 - 不支持 Java 客户端从 URL userinfo 提取认证；明确拒绝，避免凭证出现在 URL/日志。
 - 不恢复已经被官方移除的 Remoting，也不处理旧 JVM 专用参数和 Java logger 级别。
 - Shell completion 覆盖本地类型化命令；不缓存远端插件命令定义。
+- Folder/Pipeline 便捷创建和状态/结果物查询是新增 HTTP API 能力，不假称为官方 CLI 原生命令；
+  它们需要 HTTP 认证，并受服务端 Folder/Pipeline/归档插件能力与权限约束。
 
 这些是明确的兼容边界，不以“1:1 已完成”掩盖未验证的行为。
 

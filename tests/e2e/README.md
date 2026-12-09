@@ -2,7 +2,11 @@
 
 `scripts/lts_matrix.py` uses only Python's standard library. Requirements:
 Docker, Python 3.10+, Java 21+ (the official comparison CLI only), and OpenSSL
-for TLS fixtures. The Rust executable itself does not need Java.
+for TLS fixtures. Real SSH scenarios additionally require OpenSSH (`ssh`,
+`ssh-keygen`, `ssh-keyscan`) and first-run network access to fetch pinned
+compatible Jenkins SSH plugins and their required dependencies. Downloads are
+cached outside the repository at `/tmp/opencode/jenkins-cli-plugin-cache`.
+The Rust executable itself does not need Java.
 
 ```sh
 # Discover cargo's actual target_directory, build, and freeze a binary snapshot.
@@ -84,10 +88,31 @@ on process command lines. Successful startup does not count as a test.
 * Profiles: real server identity with two permissions, switching/default/
   previous/environment/explicit precedence, isolated configs, unknown profile
   rejection, secret references and Unix permissions.
+* Golden lifecycle in each selected transport: real Folder and Workflow plugins,
+  nested Unicode folders/Pipeline, Jenkinsfile creation, executor build/log/status,
+  archived binary/Unicode artifacts, inventory and fixed-build download, content
+  SHA256, exact path/glob filtering, no-clobber behavior, definition update while
+  retaining description, second build, and deletion. The fixture records the
+  converged pinned plugin graph and hashes. Old Groovy's supplementary-plane
+  string-literal bug is avoided in artifact text, not hidden by normalizing bytes;
+  emoji job names and all 256 binary byte values remain exercised.
 
-Minimal official images have no SSH server plugin. The real SSH case explicitly
-**skips**, never passes, until a compatible sshd plugin and real key/known-host
-fixture are provisioned. Arbitrary plugins, LDAP/OIDC/bearer auth acceptance,
+The Java reference has a Tyrus handshake race (`upgradeRequest` NPE). For
+read-only identity/list/help calls only, the harness saves each complete failure
+and retries the reference at most five times. A persistent reference failure is
+**failed**, never accepted as exit parity; successful reports retain
+`reference_failures` and diagnostic files. Normal authentication errors and
+unrecognized Java errors are never silently retried or normalized.
+
+Minimal official images have no SSH server plugin. When the real SSH case is
+selected, `ssh_fixture.py` provisions pinned compatible sshd plugins, two users'
+disposable keys, and isolated host trust, exposing the endpoint only on loopback.
+It compares real SSH identity/help/error/ACL and binary-extension output against
+Java SSH, tests quoted Unicode arguments, and rejects changed host keys and
+incorrect user keys. Plugin versions and hashes are recorded. Missing tools or
+failed provisioning are failures, not fake passes; earlier development reports
+with SSH skips remain historical incomplete evidence.
+Arbitrary plugins, LDAP/OIDC/bearer auth acceptance,
 reverse-proxy auth, authenticated/SOCKS forward proxies, Windows signal behavior,
 Remoting, and every Jenkins weekly release are not covered by this suite.
 Planned or newly written cases are not evidence until actually executed; use

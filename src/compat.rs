@@ -31,6 +31,21 @@ impl Version {
             patch: 0,
         }
     }
+
+    pub fn websocket_handshake_exit(self) -> i32 {
+        // Weekly 2.475 adds CLI.java's DeploymentHandshakeException handler.
+        if self
+            < (Self {
+                major: 2,
+                minor: 475,
+                patch: 0,
+            })
+        {
+            255
+        } else {
+            15
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -159,5 +174,29 @@ mod tests {
     fn websocket_policy_switches_at_official_introduction() {
         assert!(!Version::parse("2.216").unwrap().websocket_supported());
         assert!(Version::parse("2.217").unwrap().websocket_supported());
+    }
+
+    #[test]
+    fn handshake_exit_policy_matches_the_official_client_change_in_2475() {
+        assert_eq!(
+            Version::parse("2.426.3")
+                .unwrap()
+                .websocket_handshake_exit(),
+            255
+        );
+        assert_eq!(
+            Version::parse("2.474").unwrap().websocket_handshake_exit(),
+            255
+        );
+        assert_eq!(
+            Version::parse("2.475").unwrap().websocket_handshake_exit(),
+            15
+        );
+        assert_eq!(
+            Version::parse("2.479.3")
+                .unwrap()
+                .websocket_handshake_exit(),
+            15
+        );
     }
 }

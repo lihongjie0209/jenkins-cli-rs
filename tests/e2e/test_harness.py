@@ -12,9 +12,49 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from e2e.fixtures import Jenkins, websocket_frames
 from e2e.matrix import source_identity, write_results
 from e2e.scenarios import scenarios
+from e2e.ssh_fixture import _plugin_version, resolve_plugins
 
 
 class HarnessTests(unittest.TestCase):
+    def test_plugin_build_numbers_order_before_random_hash(self):
+        self.assertGreater(_plugin_version("2.30.1.80-261.v00c0e2618ec3"),
+                           _plugin_version("2.30.1.80-256.vf98926042a_9b_"))
+
+    def test_plugin_minimum_dependency_versions_converge(self):
+        def plugin(name, version):
+            dependencies = {"a": "shared:1.0", "b": "shared:2.0"}
+            return Path("/unused"), {"Jenkins-Version": "2.361.4",
+                                      "Plugin-Dependencies": dependencies.get(name, "")}
+        with mock.patch("e2e.ssh_fixture._plugin", side_effect=plugin):
+            result = resolve_plugins([("a", "1"), ("b", "1")], "2.375.4")
+        self.assertEqual(result["shared"][0], "2.0")
+
+    def test_reference_npe_is_retained_and_retried_not_accepted(self):
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode") as directory:
+            server = Jenkins("unused", Path("/unused"), Path(directory))
+            server.jar = Path("/unused.jar")
+            failure = subprocess.CompletedProcess([], 255, stdout=b"",
+                stderr=b"DeploymentException: Handshake error org.glassfish.tyrus java.lang.NullPointerException upgradeRequest is null")
+            stable = subprocess.CompletedProcess([], 15, stdout=b"", stderr=b"CLI handshake failed")
+            with mock.patch("e2e.fixtures.subprocess.run", side_effect=[failure, stable]) as run:
+                result = server.java("who-am-i", code=None)
+            self.assertEqual(result.returncode, 15)
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(len(server.reference_failures), 1)
+            self.assertTrue(Path(server.reference_failures[0]["artifact"]).exists())
+
+    def test_persistent_reference_npe_is_failed_after_five_attempts(self):
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode") as directory:
+            server = Jenkins("unused", Path("/unused"), Path(directory))
+            server.jar = Path("/unused.jar")
+            failure = subprocess.CompletedProcess([], 255, stdout=b"",
+                stderr=b"DeploymentException: Handshake error org.glassfish.tyrus java.lang.NullPointerException upgradeRequest is null")
+            with mock.patch("e2e.fixtures.subprocess.run", return_value=failure) as run:
+                with self.assertRaisesRegex(AssertionError, "all 5 attempts"):
+                    server.java("who-am-i", code=None)
+            self.assertEqual(run.call_count, 5)
+            self.assertEqual(len(server.reference_failures), 5)
+
     def test_missing_git_metadata_is_not_a_clean_checkout(self):
         failure = subprocess.CompletedProcess(["git"], 128, stdout="", stderr="not a repository")
         with mock.patch("e2e.matrix.subprocess.run", return_value=failure):

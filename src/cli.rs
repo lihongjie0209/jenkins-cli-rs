@@ -121,6 +121,21 @@ pub enum Command {
         #[command(subcommand)]
         command: ViewCommand,
     },
+    /// Jenkins folder lifecycle (requires the Folders plugin)
+    Folder {
+        #[command(subcommand)]
+        command: FolderCommand,
+    },
+    /// Create or maintain Pipeline jobs from a local Jenkinsfile
+    Pipeline {
+        #[command(subcommand)]
+        command: PipelineCommand,
+    },
+    /// List or safely download archived build artifacts
+    Artifact {
+        #[command(subcommand)]
+        command: ArtifactCommand,
+    },
     /// Generate shell completion for local, typed commands
     Completions { shell: clap_complete::Shell },
     /// Any command provided by Jenkins core or an installed plugin
@@ -321,6 +336,90 @@ pub enum BuildCommand {
         #[arg(required = true)]
         jobs: Vec<String>,
     },
+    /// Query a concrete build number or permalink through the Jenkins API
+    Status {
+        job: String,
+        #[arg(default_value = "lastBuild")]
+        build: String,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum FolderCommand {
+    Create {
+        name: String,
+        #[arg(long)]
+        parents: bool,
+    },
+    List {
+        name: Option<String>,
+    },
+    Get {
+        name: String,
+    },
+    Delete {
+        name: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum PipelineCommand {
+    Create {
+        name: String,
+        /// Jenkinsfile path; '-' reads UTF-8 text from stdin
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long, default_value = "")]
+        description: String,
+        /// Disable Pipeline sandbox (requires server-side script approval/admin privileges)
+        #[arg(long)]
+        no_sandbox: bool,
+    },
+    /// Change only the inline Pipeline definition, preserving other job configuration
+    Update {
+        name: String,
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long)]
+        no_sandbox: bool,
+    },
+    Get {
+        name: String,
+    },
+    Delete {
+        name: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ArtifactCommand {
+    List {
+        job: String,
+        #[arg(default_value = "lastSuccessfulBuild")]
+        build: String,
+        #[arg(long)]
+        json: bool,
+    },
+    Download {
+        job: String,
+        #[arg(default_value = "lastSuccessfulBuild")]
+        build: String,
+        /// Exact artifact relative path (repeatable); defaults to all artifacts
+        #[arg(long, conflicts_with = "include")]
+        path: Vec<String>,
+        /// Relative-path glob (repeatable), e.g. '**/*.zip'
+        #[arg(long, conflicts_with = "path")]
+        include: Vec<String>,
+        #[arg(long, short = 'o', default_value = "artifacts")]
+        output: PathBuf,
+        #[arg(long)]
+        overwrite: bool,
+        /// Print resolved build, file sizes and SHA256 hashes as JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn parse_parameter(value: &str) -> Result<String, String> {
@@ -490,6 +589,7 @@ impl Command {
                     vec!["delete-builds".into(), job.clone(), range.clone()]
                 }
                 BuildCommand::Stop { jobs } => command_many("stop-builds", jobs),
+                BuildCommand::Status { .. } => anyhow::bail!("not a native remote command"),
             },
             Self::Node { command } => match command {
                 NodeCommand::Get { name } => vec!["get-node".into(), name.clone()],
@@ -544,9 +644,36 @@ impl Command {
                     args
                 }
             },
+            Self::Folder { command } => match command {
+                FolderCommand::List { name } => command_optional("list-jobs", name),
+                FolderCommand::Get { name } => vec!["get-job".into(), name.clone()],
+                FolderCommand::Delete { name } => vec!["delete-job".into(), name.clone()],
+                FolderCommand::Create { .. } => anyhow::bail!("not a native remote command"),
+            },
+            Self::Pipeline { command } => match command {
+                PipelineCommand::Get { name } => vec!["get-job".into(), name.clone()],
+                PipelineCommand::Delete { name } => vec!["delete-job".into(), name.clone()],
+                _ => anyhow::bail!("not a native remote command"),
+            },
             _ => anyhow::bail!("not a remote command"),
         };
         Ok(args)
+    }
+
+    pub fn uses_api(&self) -> bool {
+        matches!(
+            self,
+            Self::Artifact { .. }
+                | Self::Folder {
+                    command: FolderCommand::Create { .. }
+                }
+                | Self::Pipeline {
+                    command: PipelineCommand::Create { .. } | PipelineCommand::Update { .. }
+                }
+                | Self::Build {
+                    command: BuildCommand::Status { .. }
+                }
+        )
     }
 }
 

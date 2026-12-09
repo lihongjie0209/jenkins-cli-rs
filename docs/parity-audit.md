@@ -15,7 +15,7 @@
 | 旧环境变量 | 缺少官方 `HUDSON_URL` 回退 | 保留 `JENKINS_URL` 与 Profile 优先级后支持 `HUDSON_URL` |
 | 受限 UI | 强制 `/login` 暴露 Jenkins 版本，否则无法调用实际可用的 CLI | auto 接受无版本元数据；显式 WebSocket 不访问 UI/login；`server info`/SSH 仍验证服务端身份 |
 | WebSocket 重定向 | 官方允许握手重定向，Rust 直接失败 | 执行前跟随有界的同 origin 重定向，保持正确 Origin；跨 origin 拒绝并且不发送命令 |
-| 握手/断线退出码 | 所有本地错误都为 1 | WebSocket HTTP 握手失败为 15；非 Jenkins HTTP duplex 为 3；传输断线/异常为 255；远程 EXIT 不改写 |
+| 握手/断线退出码 | 所有本地错误都为 1 | 按发行版客户端匹配：2.475 起 WebSocket 握手失败为 15，更早为 255；非 Jenkins HTTP duplex 为 3；传输断线/异常为 255；远程 EXIT 不改写 |
 | HTTP 上传完成 | 上传响应先完成可能把仍在途的 EXIT 误报为失败 | 上传成功不等于命令完成，继续读取下载直到 EXIT/失败 |
 | HTTP/WS 代理不一致 | HTTP 可能使用环境代理，WebSocket 始终直连 | 共享代理选择；支持 `--proxy`、`--no-proxy`、HTTP(S)/ALL_PROXY、NO_PROXY；WS 使用 HTTP CONNECT，支持代理 Basic 认证及 HTTPS 代理 |
 | TLS 配置 | 仅支持根 CA，无法连接要求客户端证书的入口 | HTTP/WS 共享 PEM CA 和客户端证书链/PKCS#8 key 设置；默认校验 TLS，不把 Jenkins Authorization 放进代理 CONNECT |
@@ -26,6 +26,9 @@
 | 常用命令参数 | 缺少 node reconnect 的官方 `-f` | `node connect --force` |
 | Job 参数定义 | enable/disable 错误声明为多 Job 参数 | 对齐官方单 Job 定义，本地拒绝多余参数；新增 `job reload` |
 | View 操作 | 必须记忆原生命令名称 | 新增类型化 view get/create/update/delete/add-jobs/remove-jobs |
+| 全流程配置 | Folder/Pipeline 创建必须自行拼 XML，缺少结构化构建状态 | 新增 folder create --parents、pipeline create/update --file、build status --json |
+| 配置更新编码 | Jenkins 的 config.xml 更新接口未声明 charset 时可能按 Latin-1 解码，破坏中文字段 | 所有 XML POST 显式 application/xml; charset=UTF-8，保留已有 Pipeline 非 definition 配置 |
+| 结果物 | 官方原生命令没有通用归档下载入口 | 新增 artifact list/download，固定构建号、路径校验、流式原子写入和 SHA256 |
 
 关键官方实现：
 
@@ -36,6 +39,14 @@
 - `ConnectNodeCommand.java`：`-f`。
 - `ParameterizedJobMixIn.java` 中 `@CLIMethod`：enable/disable 为单 Job。
 - `*ViewCommand.java`：View XML stdin 和成员关系参数顺序。
+
+真实对照发现旧版握手异常未捕获，因此必须区分客户端发行代际。
+已比对官方 [2.474 CLI.java](https://github.com/jenkinsci/jenkins/blob/jenkins-2.474/cli/src/main/java/hudson/cli/CLI.java)
+与 [2.475 CLI.java](https://github.com/jenkinsci/jenkins/blob/jenkins-2.475/cli/src/main/java/hudson/cli/CLI.java)，
+后者首次加入 `DeploymentHandshakeException` → 15 的处理。
+无效 Basic 凭据可能在版本头被附加前即遭拒绝；仅在握手失败且版本未知时，
+客户端对同 origin `/login` 做一次有界、无 Authorization 的元数据查询，绝不重放命令。
+参考 Java 客户端偶发的 Tyrus NPE 是测试基础设施异常，不通过放宽退出码集合来掩盖。
 
 本地回归主要在 `tests/transport_safety.rs`、`tests/profiles.rs`、
 `src/cli.rs` 与 `src/proxy.rs` 的测试模块中。真实 E2E 独立运行，

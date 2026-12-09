@@ -24,6 +24,7 @@ enum Mode {
     Fallback,
     Forbidden,
     Unauthorized,
+    ModernUnauthorized,
     CloseAfterStart,
     Binary,
     Slow,
@@ -133,6 +134,14 @@ async fn serve(
         .unwrap()
         .push(request.lines().next().unwrap().to_owned());
     if request.starts_with("GET /jenkins/login ") {
+        if matches!(mode, Mode::Unauthorized | Mode::ModernUnauthorized)
+            && !request
+                .to_ascii_lowercase()
+                .lines()
+                .any(|line| line.starts_with("authorization:"))
+        {
+            seen.lock().unwrap().push("ANONYMOUS_METADATA".into());
+        }
         if matches!(mode, Mode::CrossOriginRedirect) {
             let _ = socket.write_all(b"HTTP/1.1 302 Found\r\nLocation: http://localhost:9/stolen\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
         } else if matches!(mode, Mode::HiddenMetadata) {
@@ -141,6 +150,8 @@ async fn serve(
                     b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
                 )
                 .await;
+        } else if matches!(mode, Mode::ModernUnauthorized) {
+            let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nX-Jenkins: 2.580.3\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
         } else if matches!(mode, Mode::OldServer) {
             let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nX-Jenkins: 2.216\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
         } else {
@@ -171,11 +182,15 @@ async fn serve(
         }
         if matches!(
             mode,
-            Mode::Fallback | Mode::Forbidden | Mode::Unauthorized | Mode::UploadCompleted
+            Mode::Fallback
+                | Mode::Forbidden
+                | Mode::Unauthorized
+                | Mode::ModernUnauthorized
+                | Mode::UploadCompleted
         ) {
             let status = if matches!(mode, Mode::Forbidden) {
                 "403 Forbidden"
-            } else if matches!(mode, Mode::Unauthorized) {
+            } else if matches!(mode, Mode::Unauthorized | Mode::ModernUnauthorized) {
                 "401 Unauthorized"
             } else {
                 "404 Not Found"
@@ -289,7 +304,7 @@ async fn permission_denied_never_triggers_transport_fallback() {
     let mock = Mock::new(Mode::Forbidden).await;
     let output = mock.cli(&[]).await;
     assert!(!output.status.success());
-    assert_eq!(output.status.code(), Some(15));
+    assert_eq!(output.status.code(), Some(255));
     assert!(
         !mock
             .requests
@@ -301,7 +316,7 @@ async fn permission_denied_never_triggers_transport_fallback() {
 }
 
 #[tokio::test]
-async fn invalid_authentication_matches_official_uncaught_authentication_exit() {
+async fn invalid_authentication_matches_official_handshake_exit() {
     let mock = Mock::new(Mode::Unauthorized).await;
     let output = mock.cli(&["--auth", "user:invalid-token"]).await;
     assert_eq!(output.status.code(), Some(255));
@@ -313,6 +328,23 @@ async fn invalid_authentication_matches_official_uncaught_authentication_exit() 
             .iter()
             .any(|request| request.starts_with("POST "))
     );
+}
+
+#[tokio::test]
+async fn modern_authentication_matches_new_official_handshake_exit() {
+    let mock = Mock::new(Mode::ModernUnauthorized).await;
+    let output = mock
+        .cli(&["--transport", "websocket", "--auth", "user:invalid-token"])
+        .await;
+    assert_eq!(output.status.code(), Some(15));
+    assert!(
+        mock.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|request| request == "ANONYMOUS_METADATA")
+    );
+    assert_eq!(mock.starts.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
@@ -377,7 +409,8 @@ async fn version_policy_uses_http_when_websocket_did_not_exist() {
 #[tokio::test]
 async fn invalid_later_startup_field_sends_no_partial_command() {
     let mock = Mock::new(Mode::Slow).await;
-    let locale = "x".repeat(65536);
+    // More than 65535 modified-UTF8 bytes, but below Windows' 32767 UTF-16 argv limit.
+    let locale = "\u{0800}".repeat(22000);
     let output = mock.cli(&["--locale", &locale]).await;
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("65535"));

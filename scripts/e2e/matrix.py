@@ -112,6 +112,7 @@ def main():
         image_work.mkdir(mode=0o755)
         server = Jenkins(image, binary, image_work)
         server.enable_ssh = any(name == "ssh/real-jenkins" for name, _ in selected)
+        server.enable_pipeline = any(name.startswith("golden/") for name, _ in selected)
         result = {"image": image, "work": str(image_work), "cases": []}
         report["images"].append(result)
         print(f"\nIMAGE {image}", flush=True)
@@ -122,6 +123,8 @@ def main():
             result.update(jenkins_version=server.version, digest=server.digest, image_id=server.image_id)
             if hasattr(server, "ssh_plugins"):
                 result["ssh_plugins"] = server.ssh_plugins
+            if hasattr(server, "fixture_plugins"):
+                result["fixture_plugins"] = server.fixture_plugins
             for name, function in selected:
                 started = time.monotonic()
                 case = {"name": name, "status": "passed", "reason": ""}
@@ -135,6 +138,8 @@ def main():
                 result["cases"].append(case)
                 if hasattr(server, "command_catalog"):
                     result["command_catalog"] = server.command_catalog
+                if hasattr(server, "reference_failures"):
+                    result["reference_failures"] = server.reference_failures
                 print(f"{case['status'].upper():7} {name}"
                       + (f": {case['reason'].splitlines()[-1]}" if case["reason"] else ""), flush=True)
                 write_results(report, args.output, junit)
@@ -160,6 +165,22 @@ def main():
                         destination = args.output.parent / f"{args.output.stem}-image-{index}.log"
                         shutil.copy2(log, destination)
                         result["failure_log"] = str(destination)
+                diagnostics = (list(server.work.glob("parity-*"))
+                               + list(server.work.glob("auth-*-reference.log"))
+                               + list(server.work.glob("reference-npe-*"))
+                               + list(server.work.glob("golden-*.xml"))
+                               + list(server.work.glob("java-ssh-client-logging.log")))
+                if diagnostics:
+                    destination = args.output.parent / f"{args.output.stem}-image-{index}-diagnostics"
+                    destination.mkdir(parents=True, exist_ok=True)
+                    result["diagnostics"] = []
+                    for source in diagnostics:
+                        target = destination / source.name
+                        target.write_text(server.redact(source.read_text()))
+                        result["diagnostics"].append(str(target))
+                        for reference in result.get("reference_failures", []):
+                            if reference["artifact"] == str(source):
+                                reference["artifact"] = str(target)
             finally:
                 server.close()
                 write_results(report, args.output, junit)

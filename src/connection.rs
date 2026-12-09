@@ -10,6 +10,7 @@ use crate::{
     config::{Config, Profile, Transport, normalize_url, secret_env, secret_file},
 };
 
+#[derive(Clone)]
 pub struct Settings {
     pub url: Url,
     pub transport: Transport,
@@ -109,6 +110,7 @@ impl Settings {
             headers.insert(AUTHORIZATION, auth.clone());
         }
         let mut builder = reqwest::Client::builder()
+            .cookie_store(true)
             .default_headers(headers)
             .user_agent(concat!("jenkins-cli-rs/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(self.connect_timeout)

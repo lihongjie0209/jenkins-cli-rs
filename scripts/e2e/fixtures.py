@@ -114,13 +114,14 @@ class Jenkins:
         self.digest = []
         self.started = False
         self.enable_ssh = False
+        self.enable_pipeline = False
 
     def start(self):
         inspect = json.loads(checked(["docker", "image", "inspect", self.image]))[0]
         self.digest = inspect.get("RepoDigests", [])
         self.image_id = inspect["Id"]
         extra_args, extra_init = [], ""
-        if self.enable_ssh:
+        if self.enable_ssh or self.enable_pipeline:
             from .ssh_fixture import prepare
             extra_args, extra_init = prepare(self, inspect)
         init = self.work / "init.groovy"
@@ -184,8 +185,27 @@ class Jenkins:
                    "-webSocket" if transport == "websocket" else "-http"]
         if auth is not None:
             command += ["-auth", "@" + str(self.work / (auth + ".auth"))]
-        result = subprocess.run(command + list(args), input=data, capture_output=True,
-                                env=self.env, timeout=65)
+        for attempt in range(1, 6):
+            result = subprocess.run(command + list(args), input=data, capture_output=True,
+                                    env=self.env, timeout=65)
+            reference_npe = (result.returncode == 255
+                             and args[0] in ("who-am-i", "list-jobs", "help")
+                             and b"DeploymentException: Handshake error" in result.stderr
+                             and b"java.lang.NullPointerException" in result.stderr
+                             and b"upgradeRequest" in result.stderr
+                             and b"org.glassfish.tyrus" in result.stderr)
+            if not reference_npe:
+                break
+            artifact = self.work / f"reference-npe-{uuid.uuid4().hex}.log"
+            artifact.write_text(self.redact(result.stderr.decode(errors="backslashreplace")))
+            if not hasattr(self, "reference_failures"):
+                self.reference_failures = []
+            self.reference_failures.append({"kind": "Tyrus UpgradeRequest NPE", "attempt": attempt,
+                                            "command": args[0], "exit": result.returncode,
+                                            "artifact": str(artifact)})
+            if attempt == 5:
+                raise AssertionError(f"official Java CLI reference infrastructure failed: "
+                                     f"Tyrus UpgradeRequest NPE persisted for all 5 attempts; {artifact}")
         self.check(result, code, "Java " + " ".join(args[:3]))
         return result
 

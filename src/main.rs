@@ -1,3 +1,4 @@
+mod api;
 mod cli;
 mod compat;
 mod config;
@@ -76,6 +77,12 @@ async fn run(cli: Cli) -> Result<i32> {
     }
     let config = config::load(&path)?;
     let settings = Settings::resolve(&cli, &config)?;
+    let uses_api = cli.command.as_ref().is_some_and(Command::uses_api);
+    if uses_api && settings.transport == Transport::Ssh {
+        anyhow::bail!(
+            "folder/Pipeline setup and artifact/status API commands require HTTP authentication, not SSH transport"
+        );
+    }
     if settings.insecure {
         eprintln!("warning: TLS certificate verification is DISABLED");
     }
@@ -115,11 +122,16 @@ async fn run(cli: Cli) -> Result<i32> {
         return Ok(0);
     }
     let args = match &cli.command {
-        Some(command) => command.remote_args()?,
+        Some(command) if !uses_api => command.remote_args()?,
+        Some(_) => Vec::new(),
         None => vec!["help".into()],
     };
     let execute = async {
-        if settings.transport == Transport::Ssh {
+        if uses_api {
+            api::Api::new(&client, &base)
+                .execute(cli.command.as_ref().context("missing API command")?)
+                .await
+        } else if settings.transport == Transport::Ssh {
             transport::ssh(&settings, &info, &args).await
         } else {
             let mut session = transport::Session::connect(&settings, &client, &base, &info).await?;

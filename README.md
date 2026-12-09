@@ -1,12 +1,15 @@
 # Jenkins CLI（Rust）
 
-> 开发中：`v0.1.0` 尚未正式发布。只有完整的官方 CLI 对照矩阵通过发布门禁后才创建 Release。
+> 发布状态以 [GitHub Releases](https://github.com/lihongjie0209/jenkins-cli-rs/releases) 为准。
+> 正式版本只有在完整官方 CLI 对照矩阵通过发布门禁后才创建；源码可安装不等于验证已完成。
 
 不依赖 Java 的 Jenkins CLI，支持多 Profile、官方原生命令和插件命令。
 
-不是 REST API 命令集合：直接实现 Jenkins **PlainCLIProtocol**，把命令、参数、
+原生命令层不是 REST API 的不完整替代：直接实现 Jenkins **PlainCLIProtocol**，把命令、参数、
 stdin 发给服务端，保留 stdout、stderr 和服务端退出码。业务逻辑和权限检查由
 Jenkins 本身执行，因此不需要为每个插件编写客户端适配器。
+目录/Pipeline 的便捷配置、结构化构建状态和结果物下载是额外的 HTTP API 能力，
+复用同一套 Profile、认证、TLS 和代理设置。
 
 ## 安装
 
@@ -70,6 +73,63 @@ Profile 优先级：`--profile/-P` > `JENKINS_PROFILE` > current > default。
 连接参数放在子命令**之前**，以免与插件的同名参数冲突。
 `--profile` / `--config` 也可放在本地类型化子命令之后，例如
 `jenkins job list --profile dev`；原生命令及 `run --` 之后的参数仍原样透传。
+
+### 从目录到结果物的完整流程
+
+这里的“目录”指 Jenkins 的 **Folder 任务容器**，不是任意远端文件系统目录。
+Folder 需要 `cloudbees-folder` 插件；Pipeline 需要 `workflow-job`、
+`workflow-cps` 及 Jenkinsfile 所用步骤的插件。服务端未安装时会明确报错，不会假造成功。
+
+```sh
+# 1. 建目录，支持嵌套、幂等创建
+jenkins -P dev folder create team/backend --parents
+
+# 2. 从本地 Jenkinsfile 创建默认开启 sandbox 的 Pipeline
+jenkins -P dev pipeline create team/backend/demo \
+  --file ./Jenkinsfile --description 'CLI managed demo'
+
+# 3. 维护：仅更换 inline definition，保留 description/properties/triggers/disabled
+jenkins -P dev pipeline update team/backend/demo --file ./Jenkinsfile
+jenkins -P dev pipeline get team/backend/demo > pipeline-config.xml
+
+# 4. 执行并等待结果；返回 Jenkins 构建结果退出码
+jenkins -P dev build run team/backend/demo --wait --console
+
+# 5. 查询结果、查看日志；生产并发场景请使用实际构建号，而不是 lastBuild
+jenkins -P dev build status team/backend/demo lastBuild --json
+jenkins -P dev build log team/backend/demo lastBuild --tail 100
+jenkins -P dev build log team/backend/demo 1 --follow
+
+# 6. 枚举和下载归档结果物
+jenkins -P dev artifact list team/backend/demo 1 --json
+jenkins -P dev artifact download team/backend/demo 1 --output ./downloads --json
+jenkins -P dev artifact download team/backend/demo 1 \
+  --path result.txt --output ./selected
+jenkins -P dev artifact download team/backend/demo lastSuccessfulBuild \
+  --include '**/*.zip' --output ./packages
+```
+
+一个最小的 Scripted Jenkinsfile（需要 Pipeline basic steps）：
+
+```groovy
+node {
+    writeFile file: 'result.txt', text: 'hello from Jenkins\\n'
+    archiveArtifacts artifacts: 'result.txt', fingerprint: true
+}
+```
+
+- 结果物必须先由 Jenkinsfile `archiveArtifacts` 归档；未归档的工作区文件不是结果物。
+- 别名仅解析一次，下载始终固定到同一真实构建号，防止并发构建混包。
+- 下载保留相对目录、流式传输、返回 SHA256；文件完整写入后才原子落盘。
+  默认拒绝覆盖，显式 `--overwrite` 才替换已有普通文件。
+- 拒绝路径穿越、绝对路径、目录 symlink、Windows 设备名/ADS 和大小写冲突路径；
+  请使用自己控制的输出目录，不要让其他本地用户并发修改下载目录结构。
+- 不会自动解压归档；跨 origin 的外部 Artifact Manager 重定向目前拒绝，
+  避免把 Jenkins 凭据发给外部存储。标准 Jenkins 归档下载不受此限制。
+- `pipeline update --file` 不会静默覆盖 SCM/multibranch definition；
+  此类配置请使用 `job get/update` 的显式 XML 路径。
+- 这些新增 API 命令需要 HTTP 认证；若 Profile 使用 SSH，请为它们指定
+  `--transport auto` 并配置 HTTP API Token。原生命令仍可以走 SSH。
 
 ```sh
 jenkins -P dev server info --json      # 服务端版本、兼容策略、SSH 端点
@@ -167,7 +227,9 @@ jenkins -P dev --transport ssh --ssh-user alice \
 - Ctrl-C 返回 130，超时返回 124。断线或超时后，写操作可能已经执行，
   客户端**不会重试**；请先查询状态。`build -s` 的连接中断由 Jenkins 处理为取消，
   `-f` 不取消构建。
-- WebSocket HTTP 握手失败返回 15；非 Jenkins HTTP duplex 返回 3；
+- WebSocket HTTP 握手失败匹配发行版官方客户端：2.475 起返回 15，更早返回 255；
+  版本未知时采用当前客户端规则。失败后最多进行一次不带 Authorization 的版本查询，
+  不会重新执行命令。非 Jenkins HTTP duplex 返回 3；
   传输失败或无 EXIT 断线返回 255。服务端命令退出码原样保留。
 
 ## 版本兼容性与边界

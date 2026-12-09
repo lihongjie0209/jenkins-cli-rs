@@ -10,7 +10,10 @@ use tokio_util::io::StreamReader;
 use url::Url;
 
 use crate::{
-    compat::ServerInfo, config::Transport, connection::Settings, failure, protocol, proxy,
+    compat::{ServerInfo, Version},
+    config::Transport,
+    connection::Settings,
+    failure, protocol, proxy,
 };
 
 pub struct Session {
@@ -37,14 +40,14 @@ impl Session {
         match settings.transport {
             Transport::Ssh => bail!("SSH is not a PlainCLIProtocol transport"),
             Transport::Http => Self::http(settings, client, base).await,
-            Transport::Websocket => Self::websocket(settings, base)
+            Transport::Websocket => Self::websocket(settings, base, info.parsed_version)
                 .await
                 .map_err(|failure| failure.error),
             Transport::Auto => {
                 if !info.websocket_expected {
                     return Self::http(settings, client, base).await;
                 }
-                match Self::websocket(settings, base).await {
+                match Self::websocket(settings, base, info.parsed_version).await {
                     Ok(session) => Ok(session),
                     Err(failure) if failure.can_fallback => {
                         eprintln!(
@@ -58,12 +61,19 @@ impl Session {
         }
     }
 
-    async fn websocket(settings: &Settings, base: &Url) -> Result<Self, HandshakeFailure> {
-        let socket = tokio::time::timeout(settings.connect_timeout, open_websocket(settings, base))
-            .await
-            .map_err(|_| {
-                HandshakeFailure::fatal(anyhow::anyhow!("WebSocket connection timed out"))
-            })??;
+    async fn websocket(
+        settings: &Settings,
+        base: &Url,
+        version: Option<Version>,
+    ) -> Result<Self, HandshakeFailure> {
+        let socket = tokio::time::timeout(
+            settings.connect_timeout,
+            open_websocket(settings, base, version),
+        )
+        .await
+        .map_err(|_| {
+            HandshakeFailure::fatal(anyhow::anyhow!("WebSocket connection timed out"))
+        })??;
         let (outgoing, mut outbound) = mpsc::channel::<Vec<u8>>(16);
         let (inbound, incoming) = mpsc::channel(16);
         let driver = tokio::spawn(async move {
@@ -229,6 +239,7 @@ impl Session {
 async fn open_websocket(
     settings: &Settings,
     base: &Url,
+    known_version: Option<Version>,
 ) -> Result<
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<proxy::Stream>>,
     HandshakeFailure,
@@ -329,12 +340,19 @@ async fn open_websocket(
                     .unwrap_or(
                         "check permissions, proxy Upgrade support, and the configured Jenkins URL",
                     );
+                let response_version = response
+                    .headers()
+                    .get("X-Jenkins")
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(Version::parse);
+                let mut version = response_version.or(known_version);
+                if version.is_none() {
+                    version = anonymous_version(settings, base).await;
+                }
                 return Err(HandshakeFailure {
                     can_fallback: matches!(status.as_u16(), 400 | 404 | 405 | 426 | 501),
                     error: failure::error(
-                        // Tyrus treats 401 as AuthenticationException (uncaught by the
-                        // official client's DeploymentHandshakeException handler).
-                        if status.as_u16() == 401 { 255 } else { 15 },
+                        version.map_or(15, Version::websocket_handshake_exit),
                         format!("WebSocket handshake failed (HTTP {status}): {explanation}"),
                     ),
                 });
@@ -350,6 +368,26 @@ async fn open_websocket(
         15,
         "too many WebSocket redirects",
     )))
+}
+
+async fn anonymous_version(settings: &Settings, base: &Url) -> Option<Version> {
+    // Invalid Basic credentials may be rejected before Jenkins adds version headers.
+    // This is a bounded read-only lookup, never a command retry or credential downgrade.
+    let mut anonymous = settings.clone();
+    anonymous.authorization = None;
+    let client = anonymous.http_client().ok()?;
+    let response = client
+        .get(base.join("login").ok()?)
+        .timeout(settings.connect_timeout.min(Duration::from_secs(3)))
+        .send()
+        .await
+        .ok()?;
+    response
+        .headers()
+        .get("X-Jenkins")?
+        .to_str()
+        .ok()
+        .and_then(Version::parse)
 }
 
 struct HandshakeFailure {

@@ -1,5 +1,6 @@
 """Independent real-server scenarios; every yielded entry is one reported case."""
 import contextlib
+import base64
 import hashlib
 import json
 import os
@@ -433,6 +434,82 @@ def plugin_list(server, skip, transport):
           server.java("list-plugins", transport="http" if transport == "http" else "websocket"))
 
 
+def golden_lifecycle(server, skip, transport):
+    """Actual Folder/Pipeline plugins, controller executor, archive and REST downloads."""
+    root = unique("golden")
+    folder = root + "/子目录 space"
+    name = folder + "/流水线😀"
+    payload = bytes(range(256)) * 64
+    # Groovy 2.4 on the oldest Jenkins truncates supplementary-plane source
+    # literals; keep artifact text BMP while binary content still covers 0..255.
+    text = "pipeline artifact 中文\n".encode()
+    script = ("node {\n"
+              "  echo 'golden-start 中文'\n"
+              f"  writeFile file: 'dist/data.bin', text: '{base64.b64encode(payload).decode()}', encoding: 'Base64'\n"
+              "  writeFile file: 'dist/雪.txt', text: 'pipeline artifact 中文\\n', encoding: 'UTF-8'\n"
+              "  archiveArtifacts artifacts: 'dist/**', fingerprint: true\n"
+              "  echo 'golden-finished'\n}\n")
+    source = server.work / ("Jenkinsfile-" + transport)
+    source.write_text(script)
+    kwargs = {"transport": transport}
+    try:
+        server.rust("folder", "create", folder, "--parents", **kwargs)
+        assert "子目录 space".encode() in server.rust("folder", "list", root, **kwargs).stdout
+        server.rust("pipeline", "create", name, "--file", str(source),
+                     "--description", "preserve-description 中文", **kwargs)
+        before_xml = server.rust("pipeline", "get", name, **kwargs).stdout
+        (server.work / ("golden-before-" + transport + ".xml")).write_bytes(before_xml)
+        before = ET.fromstring(before_xml)
+        assert before.findtext("description") == "preserve-description 中文"
+        assert before.findtext("definition/script") == script, "Pipeline creation changed Jenkinsfile text"
+        result = server.rust("build", "run", name, "--wait", "--console", **kwargs, timeout=180)
+        assert b"golden-finished" in result.stdout
+        status = json.loads(server.rust("build", "status", name, "--json", **kwargs).stdout)
+        assert status["number"] == 1 and status["result"] == "SUCCESS" and status["building"] is False
+        assert b"golden-start" in server.rust("build", "log", name, "1", **kwargs).stdout
+        inventory = json.loads(server.rust("artifact", "list", name, "--json", **kwargs).stdout)
+        assert inventory["build"] == 1
+        assert {item["relativePath"] for item in inventory["artifacts"]} == {"dist/data.bin", "dist/雪.txt"}
+        output = server.work / ("download-" + transport)
+        manifest = json.loads(server.rust("artifact", "download", name, "--output", str(output),
+                                          "--json", **kwargs).stdout)
+        assert manifest["build"] == 1 and len(manifest["files"]) == 2
+        expected = {"dist/data.bin": payload, "dist/雪.txt": text}
+        for item in manifest["files"]:
+            relative = item["relative_path"]
+            assert (output / relative).read_bytes() == expected[relative], f"artifact bytes differ: {relative}"
+            assert item["sha256"] == hashlib.sha256(expected[relative]).hexdigest()
+            assert item["bytes"] == len(expected[relative])
+        duplicate = server.rust("artifact", "download", name, "--output", str(output), code=None, **kwargs)
+        assert duplicate.returncode != 0, "artifact download unexpectedly overwrote existing files"
+        assert (output / "dist/data.bin").read_bytes() == payload
+        exact = server.work / ("exact-" + transport)
+        server.rust("artifact", "download", name, "1", "--path", "dist/data.bin", "--output", str(exact), **kwargs)
+        assert (exact / "dist/data.bin").read_bytes() == payload and not (exact / "dist/雪.txt").exists()
+        included = server.work / ("included-" + transport)
+        server.rust("artifact", "download", name, "1", "--include", "dist/*.txt", "--output", str(included), **kwargs)
+        assert (included / "dist/雪.txt").read_bytes() == text and not (included / "dist/data.bin").exists()
+        server.rust("job", "disable", name, **kwargs)
+        disabled_xml = server.rust("pipeline", "get", name, **kwargs).stdout
+        assert ET.fromstring(disabled_xml).findtext("disabled") == "true"
+        source.write_text("node { echo 'golden-updated' }\n")
+        server.rust("pipeline", "update", name, "--file", str(source), **kwargs)
+        after_xml = server.rust("pipeline", "get", name, **kwargs).stdout
+        (server.work / ("golden-after-" + transport + ".xml")).write_bytes(after_xml)
+        after = ET.fromstring(after_xml)
+        assert after.findtext("description") == before.findtext("description"), (
+            f"update changed description: {before.findtext('description')!r} -> {after.findtext('description')!r}")
+        assert after.findtext("disabled") == "true", "Pipeline update unexpectedly enabled a disabled job"
+        server.rust("job", "enable", name, **kwargs)
+        assert b"golden-updated" in server.rust("build", "run", name, "--wait", "--console", **kwargs, timeout=120).stdout
+        assert json.loads(server.rust("build", "status", name, "2", "--json", **kwargs).stdout)["result"] == "SUCCESS"
+        server.rust("pipeline", "delete", name, **kwargs)
+        server.rust("pipeline", "get", name, code=3, **kwargs)
+        server.rust("folder", "delete", folder, **kwargs)
+    finally:
+        server.rust("job", "delete", root, code=None, **kwargs)
+
+
 def scenarios(transports):
     yield "server/version-and-context-path", metadata
     yield "server/command-catalog-safe-help-sample", command_catalog
@@ -440,6 +517,7 @@ def scenarios(transports):
     yield "profile/explicit-auth-overrides-residual-env", explicit_auth_env
     yield "profile/hudson-url-fallback", hudson_url
     for transport in transports:
+        yield f"golden/{transport}/folder-pipeline-artifact-lifecycle", lambda s, k, t=transport: golden_lifecycle(s, k, t)
         for suffix, args, code in [
             ("identity", ["who-am-i"], 0),
             ("commands", ["help"], 0),
