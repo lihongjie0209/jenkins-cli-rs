@@ -16,6 +16,11 @@ from e2e.ssh_fixture import _plugin_version, resolve_plugins
 
 
 class HarnessTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # The agent harness pre-creates this directory; clean CI runners do not.
+        Path("/tmp/opencode").mkdir(parents=True, exist_ok=True)
+
     def test_plugin_build_numbers_order_before_random_hash(self):
         self.assertGreater(_plugin_version("2.30.1.80-261.v00c0e2618ec3"),
                            _plugin_version("2.30.1.80-256.vf98926042a_9b_"))
